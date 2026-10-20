@@ -35,8 +35,8 @@ export function LaunchOverlay({ onLaunch }: LaunchOverlayProps) {
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
               <Sparkles className="mb-2 text-purple-400" size={16} />
-              <p className="font-semibold text-zinc-200">Dual-Deck DJ</p>
-              <p className="mt-0.5 text-zinc-500 text-[11px]">Smooth volume crossfades between tracks.</p>
+              <p className="font-semibold text-zinc-200">Mood Shifter</p>
+              <p className="mt-0.5 text-zinc-500 text-[11px]">Elevates stress & sadness into joy & calm.</p>
             </div>
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
               <ShieldCheck className="mb-2 text-emerald-400" size={16} />

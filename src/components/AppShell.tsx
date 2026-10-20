@@ -78,6 +78,8 @@ export function AppShell() {
           cameraState={vision.cameraState}
           autoSyncEnabled={musicState.autoSyncEnabled}
           isPlaying={musicState.isPlaying}
+          musicMode={musicState.musicMode}
+          onToggleMusicMode={musicState.toggleMusicMode}
         />
 
         <section className="vision-layout">
@@ -91,6 +93,9 @@ export function AppShell() {
               stableMood={musicState.stableEmotion}
               holdProgress={musicState.holdProgress}
               candidateMood={musicState.candidateMood}
+              candidateTargetMood={musicState.candidateTargetMood}
+              musicMode={musicState.musicMode}
+              onToggleMusicMode={musicState.toggleMusicMode}
             />
           </div>
 

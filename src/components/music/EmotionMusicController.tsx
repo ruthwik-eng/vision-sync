@@ -49,22 +49,33 @@ export function EmotionMusicController({
     }
 
     if (music.candidateMood && music.holdProgress > 0 && music.holdProgress < 1) {
+      if (music.musicMode === 'shifter' && music.candidateTargetMood) {
+        return `Uplifting from ${moodLabels[music.candidateMood]} to ${moodLabels[music.candidateTargetMood]} (${Math.round(music.holdProgress * 100)}%)...`;
+      }
       return `Holding ${moodLabels[music.candidateMood]} expression (${Math.round(music.holdProgress * 100)}%)...`;
     }
 
     if (music.stableEmotion) {
+      if (music.musicMode === 'shifter') {
+        return `Mood Shifter active: elevated to ${moodLabels[music.currentMood]} melodies.`;
+      }
       return `Auto Sync locked on ${moodLabels[music.stableEmotion]} music.`;
     }
 
-    return 'Camera live & calibrated. Hold any facial expression to switch vibe.';
+    return music.musicMode === 'shifter'
+      ? 'Mood Shifter active: detects stress or sadness and elevates your vibe.'
+      : 'Camera live & calibrated. Hold any facial expression to switch vibe.';
   }, [
     cameraPermission,
     faceDetected,
     music.autoSyncEnabled,
     music.candidateMood,
+    music.candidateTargetMood,
+    music.currentMood,
     music.holdProgress,
     music.isTransitioning,
     music.manualMood,
+    music.musicMode,
     music.stableEmotion,
   ]);
 
@@ -72,8 +83,12 @@ export function EmotionMusicController({
     <section className="music-panel glass-card mood-reactive-card">
       <div className="mb-4 flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-zinc-500">Tollywood Mood Sync</p>
-          <h2 className="mt-1 text-xl font-semibold tracking-normal text-zinc-50">Now playing your vibe</h2>
+          <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-zinc-500">
+            {music.musicMode === 'shifter' ? 'Mood Shifter Engine' : 'Tollywood Mood Sync'}
+          </p>
+          <h2 className="mt-1 text-xl font-semibold tracking-normal text-zinc-50">
+            {music.musicMode === 'shifter' ? 'Elevating your emotional state' : 'Now playing your vibe'}
+          </h2>
         </div>
         <span className="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-white/[0.045] px-3 py-1.5 text-xs text-zinc-300">
           <Sparkles size={14} className="mood-badge" />

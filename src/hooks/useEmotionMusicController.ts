@@ -3,7 +3,9 @@ import { emotionMusicMap } from '../data/emotionMusicMap';
 import {
   hasPlayableYoutubeId,
   normalizeEmotionLabel,
+  moodShifterMap,
   type EmotionMood,
+  type MusicMode,
   type Song,
 } from '../types/music';
 import type { AffectMetric } from '../types/vision';
@@ -116,6 +118,7 @@ export function useEmotionMusicController({
 
   /* ─── React state ─── */
   const [autoSyncEnabled, setAutoSyncEnabled] = useState(true);
+  const [musicMode, setMusicMode] = useState<MusicMode>('match');
   const [currentMood, setCurrentMood] = useState<EmotionMood>('neutral');
   const [currentSong, setCurrentSong] = useState<Song | null>(initialSong);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -324,6 +327,11 @@ export function useEmotionMusicController({
     return () => window.clearInterval(interval);
   }, []);
 
+  const candidateTargetMood = useMemo(() => {
+    if (!candidateMood) return null;
+    return musicMode === 'shifter' ? moodShifterMap[candidateMood].target : candidateMood;
+  }, [candidateMood, musicMode]);
+
   // Auto-switch music when stable emotion changes
   useEffect(() => {
     if (!autoSyncEnabled || manualMood || !stableEmotion || isTransitioning) return;
@@ -337,17 +345,21 @@ export function useEmotionMusicController({
     const isIntense = normalizedConfidence >= INTENSE_CONFIDENCE_THRESHOLD;
     const effectiveLock = isIntense ? Math.round(MIN_PLAY_LOCK_MS / 3) : MIN_PLAY_LOCK_MS;
 
+    const targetToSwitch = musicMode === 'shifter'
+      ? moodShifterMap[stableEmotion].target
+      : stableEmotion;
+
     const canSwitchMood =
       faceDetected &&
       normalizedConfidence >= MIN_CONFIDENCE &&
-      stableEmotion !== currentMoodRef.current &&
+      targetToSwitch !== currentMoodRef.current &&
       !isTransitioningRef.current &&
       now - lastAutoSwitchRef.current >= AUTO_SWITCH_COOLDOWN_MS &&
       playbackElapsed >= effectiveLock;
 
     if (!canSwitchMood) return;
 
-    const changed = applyMood(stableEmotion, { source: 'auto' });
+    const changed = applyMood(targetToSwitch, { source: 'auto' });
     if (changed) {
       lastAutoSwitchRef.current = now;
     }
@@ -357,6 +369,7 @@ export function useEmotionMusicController({
     faceDetected,
     isTransitioning,
     manualMood,
+    musicMode,
     normalizedConfidence,
     stableEmotion,
   ]);
@@ -435,6 +448,19 @@ export function useEmotionMusicController({
     void transitionToSong(next, currentMoodRef.current);
   }, [commitSongState, getNextSongForMood, shouldPreferAngryDefault, transitionToSong]);
 
+  const toggleMusicMode = useCallback(() => {
+    setMusicMode((prev) => {
+      const next = prev === 'match' ? 'shifter' : 'match';
+      if (next === 'shifter' && stableEmotionRef.current) {
+        const target = moodShifterMap[stableEmotionRef.current].target;
+        if (target !== currentMoodRef.current) {
+          applyMood(target, { source: 'auto' });
+        }
+      }
+      return next;
+    });
+  }, [applyMood]);
+
   const handleAutoplayBlocked = useCallback(() => {
     autoplayBlockedRef.current = true;
     setIsPlaying(false);
@@ -442,11 +468,15 @@ export function useEmotionMusicController({
 
   return {
     autoSyncEnabled,
+    musicMode,
+    setMusicMode,
+    toggleMusicMode,
     confidence: normalizedConfidence,
     currentMood,
     currentSong,
     detectedMood,
     candidateMood,
+    candidateTargetMood,
     holdProgress,
     isPlaying,
     isTransitioning,

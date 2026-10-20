@@ -20,6 +20,16 @@ export const moodLabels: Record<EmotionMood, string> = {
   surprised: 'Surprised',
 };
 
+export type MusicMode = 'match' | 'shifter';
+
+export const moodShifterMap: Record<EmotionMood, { target: EmotionMood; description: string; action: string }> = {
+  sad: { target: 'neutral', description: 'Soothing Melodies', action: 'Elevating from Sadness' },
+  angry: { target: 'neutral', description: 'Serene Calm', action: 'De-escalating Tension' },
+  neutral: { target: 'happy', description: 'Joyful Energy', action: 'Energizing Focus' },
+  surprised: { target: 'happy', description: 'Celebratory Beats', action: 'Channeling Excitement' },
+  happy: { target: 'happy', description: 'Peak Celebration', action: 'Sustaining Joy' },
+};
+
 export function normalizeEmotionLabel(label: string | null | undefined): EmotionMood | null {
   const normalized = label?.toLowerCase().trim();
 

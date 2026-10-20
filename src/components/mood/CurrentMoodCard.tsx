@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
-import { Activity, Music2, Sparkles } from 'lucide-react';
-import { moodLabels, normalizeEmotionLabel, type EmotionMood } from '../../types/music';
+import { Activity, ArrowRight, Music2, RefreshCw, Sparkles, Wand2 } from 'lucide-react';
+import { moodLabels, moodShifterMap, normalizeEmotionLabel, type EmotionMood, type MusicMode } from '../../types/music';
 import { moodThemeMap } from '../../data/moodThemeMap';
 import { GlassCard } from '../ui/GlassCard';
 
@@ -13,6 +13,9 @@ type CurrentMoodCardProps = {
   stableMood: EmotionMood | null;
   holdProgress?: number;
   candidateMood?: EmotionMood | null;
+  candidateTargetMood?: EmotionMood | null;
+  musicMode?: MusicMode;
+  onToggleMusicMode?: () => void;
 };
 
 export function CurrentMoodCard({
@@ -24,6 +27,9 @@ export function CurrentMoodCard({
   stableMood,
   holdProgress = 0,
   candidateMood,
+  candidateTargetMood,
+  musicMode = 'match',
+  onToggleMusicMode,
 }: CurrentMoodCardProps) {
   const detectedMood = normalizeEmotionLabel(stateLabel);
   const displayedMood = detectedMood ?? currentMood;
@@ -36,6 +42,8 @@ export function CurrentMoodCard({
     color: theme.primary,
     textShadow: theme.textGlow,
   } satisfies CSSProperties;
+
+  const shifterInfo = detectedMood && musicMode === 'shifter' ? moodShifterMap[detectedMood] : null;
 
   return (
     <GlassCard
@@ -52,9 +60,17 @@ export function CurrentMoodCard({
         <div className="relative">
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-zinc-400">Detected vibe</p>
-            <span className="rounded-full border border-white/10 bg-white/[0.045] px-3 py-1 text-xs text-zinc-300">
-              {faceDetected ? 'Face locked' : 'Listening'}
-            </span>
+            <div className="flex items-center gap-2">
+              {musicMode === 'shifter' && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-purple-400/30 bg-purple-500/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-purple-200">
+                  <Sparkles size={11} className="text-purple-300" />
+                  Shifter
+                </span>
+              )}
+              <span className="rounded-full border border-white/10 bg-white/[0.045] px-3 py-1 text-xs text-zinc-300">
+                {faceDetected ? 'Face locked' : 'Listening'}
+              </span>
+            </div>
           </div>
 
           <h3 className="mt-4 flex min-w-0 items-center gap-3 text-4xl font-semibold leading-none tracking-normal sm:text-5xl">
@@ -63,6 +79,19 @@ export function CurrentMoodCard({
             </span>
             <span aria-hidden="true">{theme.emoji}</span>
           </h3>
+
+          {/* Mood Shifter Elevation Path Banner */}
+          {musicMode === 'shifter' && faceDetected && shifterInfo && (
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-purple-400/20 bg-purple-500/10 px-3 py-2 text-xs text-purple-200 animate-in fade-in duration-300">
+              <Wand2 size={14} className="text-purple-400 shrink-0" />
+              <div className="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap">
+                <span className="text-zinc-400">{shifterInfo.action}:</span>
+                <span className="font-semibold text-white">{shifterInfo.description}</span>
+                <ArrowRight size={12} className="text-purple-400 shrink-0" />
+                <span className="text-purple-300 font-medium">{moodLabels[shifterInfo.target]} queue</span>
+              </div>
+            </div>
+          )}
 
           {/* Interactive hold to sync progress meter */}
           {autoSyncEnabled && faceDetected && isHolding && candidateMood && (
@@ -79,7 +108,11 @@ export function CurrentMoodCard({
                       style={{ backgroundColor: theme.primary }}
                     />
                   </span>
-                  <span>Syncing to {moodLabels[candidateMood]} vibe...</span>
+                  <span>
+                    {musicMode === 'shifter' && candidateTargetMood
+                      ? `Uplifting to ${moodLabels[candidateTargetMood]} vibe...`
+                      : `Syncing to ${moodLabels[candidateMood]} vibe...`}
+                  </span>
                 </span>
                 <span className="font-semibold text-zinc-100">{Math.round(holdProgress * 100)}%</span>
               </div>
@@ -88,8 +121,8 @@ export function CurrentMoodCard({
                   className="h-full rounded-full transition-all duration-100"
                   style={{
                     width: `${holdProgress * 100}%`,
-                    backgroundColor: theme.primary,
-                    boxShadow: `0 0 14px ${theme.primary}`,
+                    backgroundColor: musicMode === 'shifter' ? '#c084fc' : theme.primary,
+                    boxShadow: `0 0 14px ${musicMode === 'shifter' ? '#c084fc' : theme.primary}`,
                   }}
                 />
               </div>
@@ -101,12 +134,36 @@ export function CurrentMoodCard({
               <p className="text-xs text-zinc-500">Confidence</p>
               <p className="mt-1 text-xl font-semibold text-zinc-100">{confidencePercent}%</p>
             </div>
-            <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-3">
-              <p className="text-xs text-zinc-500">Music Mode</p>
-              <p className="mt-1 text-sm font-semibold text-zinc-100">
-                {autoSyncEnabled ? 'Match Mood' : 'Manual Select'}
+
+            {/* Clickable Music Mode Switcher */}
+            <button
+              type="button"
+              onClick={onToggleMusicMode}
+              className={`rounded-2xl border p-3 text-left transition-all duration-200 cursor-pointer hover:border-white/25 active:scale-[0.98] ${
+                musicMode === 'shifter'
+                  ? 'border-purple-400/40 bg-purple-500/10 shadow-[0_0_20px_rgba(192,132,252,0.15)]'
+                  : 'border-white/10 bg-white/[0.04]'
+              }`}
+              title="Click to toggle between Match Mood and Mood Shifter"
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-xs text-zinc-500">Music Mode</p>
+                <RefreshCw size={11} className="text-zinc-400" />
+              </div>
+              <p className="mt-1 text-sm font-semibold text-zinc-100 flex items-center gap-1.5">
+                {musicMode === 'shifter' ? (
+                  <>
+                    <Sparkles size={14} className="text-purple-400 shrink-0" />
+                    <span>Mood Shifter</span>
+                  </>
+                ) : (
+                  <span>Match Mood</span>
+                )}
               </p>
-            </div>
+              <p className="mt-0.5 text-[10px] text-zinc-500 truncate">
+                {musicMode === 'shifter' ? 'Tap to mirror mood' : 'Tap to elevate mood'}
+              </p>
+            </button>
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2 text-xs text-zinc-400">
