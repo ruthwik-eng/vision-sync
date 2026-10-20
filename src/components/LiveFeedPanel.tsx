@@ -84,8 +84,9 @@ export function LiveFeedPanel({
               <div
                 className="face-lock-badge"
                 style={{
-                  left: `${((faceBox.minX + faceBox.maxX) / 2) * 100}%`,
+                  left: `${(1 - (faceBox.minX + faceBox.maxX) / 2) * 100}%`,
                   top: `${Math.max(8, faceBox.minY * 100 - 7)}%`,
+                  transform: 'translateX(-50%)',
                 }}
               >
                 FACE LOCKED | PERSON 94%

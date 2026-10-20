@@ -44,13 +44,27 @@ const emotionScoresToMetrics = (scores: EmotionScore[]): AffectMetric[] =>
     value: clampPercent(emotion.score),
   }));
 
-const deriveExpressionLabel = (metrics: AffectMetric[]) => {
+const deriveExpressionLabel = (metrics: AffectMetric[], prevLabel = 'Neutral') => {
   const winner = metrics.reduce<AffectMetric | null>(
     (currentWinner, metric) => (!currentWinner || metric.value > currentWinner.value ? metric : currentWinner),
     null,
   );
 
-  return winner && winner.value >= 20 ? winner.label : 'Neutral';
+  // If strongest expressive emotion is under 30%, it is solidly Neutral
+  if (!winner || winner.value < 30) {
+    return 'Neutral';
+  }
+
+  // Hysteresis: to switch away from an already active non-neutral emotion,
+  // the new winner must lead the previous emotion by at least 8% margin
+  if (prevLabel !== 'Neutral' && prevLabel !== 'Searching' && prevLabel !== winner.label) {
+    const prevMetric = metrics.find((m) => m.label === prevLabel);
+    if (prevMetric && winner.value - prevMetric.value < 8) {
+      return prevLabel;
+    }
+  }
+
+  return winner.label;
 };
 
 const metricsFromLandmarks = (points: FaceLandmark[]): AffectMetric[] => {
@@ -69,19 +83,22 @@ const metricsFromBlendshapes = (categories: Category[]) => {
   const scores: EmotionScore[] = [
     {
       label: 'Happy',
-      score: average(getScore('mouthSmileLeft'), getScore('mouthSmileRight')),
+      score: Math.min(1, average(getScore('mouthSmileLeft'), getScore('mouthSmileRight')) * 1.6),
     },
     {
       label: 'Sadness',
-      score: Math.min(1, (getScore('mouthFrownLeft') + getScore('mouthFrownRight') + getScore('mouthRollLower')) * 5),
+      score: Math.min(1, average(getScore('mouthFrownLeft'), getScore('mouthFrownRight')) * 2.2),
     },
     {
       label: 'Surprised',
-      score: Math.min(1, average(mouthOpen, browRaise) * 1.25),
+      score: Math.min(1, average(mouthOpen, browRaise) * 1.3),
     },
     {
       label: 'Angry',
-      score: (getScore('browDownLeft') + getScore('browDownRight') + getScore('mouthPressLeft')) / 3,
+      score: Math.min(
+        1,
+        average(getScore('browDownLeft'), getScore('browDownRight')) * 1.6 + getScore('mouthPressLeft') * 0.4,
+      ),
     },
     {
       label: 'Disgust',
@@ -92,9 +109,7 @@ const metricsFromBlendshapes = (categories: Category[]) => {
           getScore('noseSneerRight'),
           getScore('cheekSquintLeft'),
           getScore('cheekSquintRight'),
-          getScore('mouthUpperUpLeft'),
-          getScore('mouthUpperUpRight'),
-        ) * 1.3,
+        ) * 1.6,
       ),
     },
   ];
@@ -150,6 +165,8 @@ export const useVisionSystem = () => {
   const lastObjectDetectionsRef = useRef<Detection[]>([]);
   const lastStateUpdateRef = useRef(0);
   const downsampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const smoothedMetricsRef = useRef<AffectMetric[]>(idleMetrics);
+  const currentLabelRef = useRef<string>('Searching');
 
   const [systemState, setSystemState] = useState<SystemState>({
     connected: true,
@@ -375,8 +392,26 @@ export const useVisionSystem = () => {
         z: point.z,
       }));
       const blendshapeCategories = result.faceBlendshapes[0]?.categories ?? [];
-      const metrics = blendshapeCategories.length > 0 ? metricsFromBlendshapes(blendshapeCategories) : metricsFromLandmarks(points);
+      const rawMetrics = blendshapeCategories.length > 0 ? metricsFromBlendshapes(blendshapeCategories) : metricsFromLandmarks(points);
       const faceDetected = points.length > 0;
+
+      // Exponential Moving Average (EMA) smoothing:
+      // alpha = 0.22 ensures responsiveness while absorbing high-frequency jitter
+      const ALPHA = 0.22;
+      const smoothedMetrics = faceDetected
+        ? rawMetrics.map((rawMetric, index) => {
+            const prev = smoothedMetricsRef.current[index]?.value ?? 0;
+            const val = Math.round(ALPHA * rawMetric.value + (1 - ALPHA) * prev);
+            return { label: rawMetric.label, value: val };
+          })
+        : idleMetrics;
+      smoothedMetricsRef.current = smoothedMetrics;
+
+      const derivedLabel = faceDetected
+        ? deriveExpressionLabel(smoothedMetrics, currentLabelRef.current)
+        : 'Searching';
+      currentLabelRef.current = derivedLabel;
+
       let objectDetections: Detection[] = [];
 
       if (objectDetector && now - lastObjectScanRef.current >= OBJECT_SCAN_INTERVAL_MS) {
@@ -408,8 +443,8 @@ export const useVisionSystem = () => {
           blendshapesActive: blendshapeCategories.length > 0,
         }));
         setDetectionState(entitiesFromDetections(objectDetections, faceDetected));
-        setAffectMetrics(faceDetected ? metrics : idleMetrics);
-        setExpressionLabel(faceDetected ? deriveExpressionLabel(metrics) : 'Searching');
+        setAffectMetrics(faceDetected ? smoothedMetrics : idleMetrics);
+        setExpressionLabel(faceDetected ? derivedLabel : 'Searching');
       }
     }
 

@@ -400,6 +400,7 @@ button {
   width: 100%;
   object-fit: cover;
   filter: contrast(1.03) brightness(0.94) saturate(1.08);
+  transform: scaleX(-1);
 }
 
 .camera-vignette {

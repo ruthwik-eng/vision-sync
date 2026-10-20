@@ -4,9 +4,10 @@ type AutoSyncToggleProps = {
   enabled: boolean;
   onToggle: () => void;
   message: string;
+  holdProgress?: number;
 };
 
-export function AutoSyncToggle({ enabled, onToggle, message }: AutoSyncToggleProps) {
+export function AutoSyncToggle({ enabled, onToggle, message, holdProgress }: AutoSyncToggleProps) {
   return (
     <div className={`auto-sync-panel ${enabled ? 'is-enabled' : ''}`}>
       <div className="flex min-w-0 items-center gap-3">
@@ -32,6 +33,25 @@ export function AutoSyncToggle({ enabled, onToggle, message }: AutoSyncTogglePro
         <span>{enabled ? 'ON' : 'OFF'}</span>
         {enabled ? <ToggleRight size={20} /> : <ToggleLeft size={20} />}
       </button>
+
+      {enabled && holdProgress !== undefined && holdProgress > 0 && holdProgress < 1 && (
+        <div className="col-span-full space-y-1 my-1">
+          <div className="flex justify-between text-[11px] text-zinc-400">
+            <span>Hold expression to switch</span>
+            <span className="font-semibold text-zinc-200">{Math.round(holdProgress * 100)}%</span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full transition-all duration-100"
+              style={{
+                width: `${holdProgress * 100}%`,
+                background: 'var(--mood-primary)',
+                boxShadow: '0 0 10px var(--mood-primary)',
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <p className="col-span-full text-xs leading-relaxed text-zinc-500">{message}</p>
     </div>

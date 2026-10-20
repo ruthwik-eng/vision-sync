@@ -19,20 +19,20 @@ import {
 /* ─── Tuning constants ─── */
 
 /** Minimum confidence (0-1) before a detected emotion is considered. */
-const MIN_CONFIDENCE = 0.50;
+const MIN_CONFIDENCE = 0.35;
 
 /**
  * How long (ms) a candidate emotion must stay dominant before it is promoted
  * to the stable emotion that can trigger a song switch.
  */
-const STABLE_EMOTION_DURATION_MS = 2500;
+const STABLE_EMOTION_DURATION_MS = 2000;
 
 /**
  * The dominant emotion must lead the runner-up by at least this margin
  * (0-1 fraction) to be considered a genuine mood, preventing flip-flop
  * during mixed expressions.
  */
-const MIN_EMOTION_MARGIN = 0.15;
+const MIN_EMOTION_MARGIN = 0.10;
 
 /** Default song in the angry queue to prefer on first angry switch. */
 const ANGRY_DEFAULT_SONG_ID = 'angry-1';
@@ -122,6 +122,8 @@ export function useEmotionMusicController({
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [manualMood, setManualMoodState] = useState<EmotionMood | null>(null);
   const [stableEmotion, setStableEmotion] = useState<EmotionMood | null>(null);
+  const [candidateMood, setCandidateMood] = useState<EmotionMood | null>(null);
+  const [holdProgress, setHoldProgress] = useState(0);
   const [transitionMessage, setTransitionMessage] = useState('');
 
   /* Keep refs in sync with state */
@@ -306,14 +308,19 @@ export function useEmotionMusicController({
     const interval = window.setInterval(() => {
       const candidate = candidateRef.current;
       if (!candidate) {
+        setHoldProgress(0);
+        setCandidateMood(null);
         if (stableEmotionRef.current !== null) setStableEmotion(null);
         return;
       }
+      setCandidateMood(candidate.mood);
       const elapsed = Date.now() - candidate.startedAt;
-      if (elapsed >= STABLE_EMOTION_DURATION_MS && stableEmotionRef.current !== candidate.mood) {
+      const progress = Math.min(1, elapsed / STABLE_EMOTION_DURATION_MS);
+      setHoldProgress(progress);
+      if (progress >= 1 && stableEmotionRef.current !== candidate.mood) {
         setStableEmotion(candidate.mood);
       }
-    }, 150);
+    }, 100);
     return () => window.clearInterval(interval);
   }, []);
 
@@ -439,6 +446,8 @@ export function useEmotionMusicController({
     currentMood,
     currentSong,
     detectedMood,
+    candidateMood,
+    holdProgress,
     isPlaying,
     isTransitioning,
     manualMood,

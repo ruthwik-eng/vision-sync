@@ -89,6 +89,8 @@ export function AppShell() {
               autoSyncEnabled={musicState.autoSyncEnabled}
               faceDetected={vision.faceModeState.faceDetected}
               stableMood={musicState.stableEmotion}
+              holdProgress={musicState.holdProgress}
+              candidateMood={musicState.candidateMood}
             />
           </div>
 

@@ -29,40 +29,41 @@ export function EmotionMusicController({
 
   const statusMessage = useMemo(() => {
     if (cameraPermission === 'denied') {
-      return 'Camera permission was denied. Manual music controls are still available.';
+      return 'Camera permission was denied. Manual controls are active.';
     }
 
     if (!faceDetected) {
-      return 'No face detected. Music will continue.';
-    }
-
-    if (!music.detectedMood) {
-      return 'Waiting for a supported emotion.';
-    }
-
-    if (music.confidence < 0.50) {
-      return `Emotion confidence calibrated (${Math.round(music.confidence * 100)}% / 50% min threshold). Keeping current vibe.`;
-    }
-
-    if (music.manualMood) {
-      return `Manual ${moodLabels[music.manualMood]} mood selected.`;
+      return 'No face detected in camera view. Music continues playing.';
     }
 
     if (!music.autoSyncEnabled) {
       return 'Auto Sync is off. Manual controls are active.';
     }
 
-    if (!music.stableEmotion) {
-      return 'Sustaining mood reading for smooth transition...';
+    if (music.manualMood) {
+      return `Manual ${moodLabels[music.manualMood]} mood override active.`;
     }
 
-    return `Auto Sync tracking ${moodLabels[music.stableEmotion]} music.`;
+    if (music.isTransitioning) {
+      return 'Crossfading tracks to match your new vibe...';
+    }
+
+    if (music.candidateMood && music.holdProgress > 0 && music.holdProgress < 1) {
+      return `Holding ${moodLabels[music.candidateMood]} expression (${Math.round(music.holdProgress * 100)}%)...`;
+    }
+
+    if (music.stableEmotion) {
+      return `Auto Sync locked on ${moodLabels[music.stableEmotion]} music.`;
+    }
+
+    return 'Camera live & calibrated. Hold any facial expression to switch vibe.';
   }, [
     cameraPermission,
     faceDetected,
     music.autoSyncEnabled,
-    music.confidence,
-    music.detectedMood,
+    music.candidateMood,
+    music.holdProgress,
+    music.isTransitioning,
     music.manualMood,
     music.stableEmotion,
   ]);
@@ -101,7 +102,12 @@ export function EmotionMusicController({
           onAutoplayBlocked={music.handleAutoplayBlocked}
         />
 
-        <AutoSyncToggle enabled={music.autoSyncEnabled} onToggle={music.toggleAutoSync} message={statusMessage} />
+        <AutoSyncToggle
+          enabled={music.autoSyncEnabled}
+          onToggle={music.toggleAutoSync}
+          message={statusMessage}
+          holdProgress={music.holdProgress}
+        />
 
         <div className="manual-mood-panel">
           <div className="mb-3 flex items-center justify-between gap-3">

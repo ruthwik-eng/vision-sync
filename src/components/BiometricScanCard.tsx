@@ -76,7 +76,7 @@ const normalizeLivePoints = (points: FaceLandmark[]): DottedPoint[] => {
 
     return {
       id: `live-${point.id}`,
-      x: 17 + normalizedX * 66,
+      x: 17 + (1 - normalizedX) * 66,
       y: 10 + normalizedY * 96,
       opacity: depth,
       radius: point.id % 11 === 0 ? 0.58 : 0.42,
