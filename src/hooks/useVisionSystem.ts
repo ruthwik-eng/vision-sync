@@ -14,7 +14,8 @@ import type {
 const WASM_ROOT = '/mediapipe/wasm';
 const FACE_MODEL = '/models/face_landmarker.task';
 const OBJECT_MODEL = '/models/efficientdet_lite0_uint8.tflite';
-const OBJECT_SCAN_INTERVAL_MS = 360;
+const OBJECT_SCAN_INTERVAL_MS = 900;
+const STATE_UPDATE_INTERVAL_MS = 66;
 
 const idleMetrics: AffectMetric[] = [
   { label: 'Happy', value: 0 },
@@ -147,6 +148,8 @@ export const useVisionSystem = () => {
   const lastVideoTimeRef = useRef(-1);
   const lastObjectScanRef = useRef(0);
   const lastObjectDetectionsRef = useRef<Detection[]>([]);
+  const lastStateUpdateRef = useRef(0);
+  const downsampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [systemState, setSystemState] = useState<SystemState>({
     connected: true,
@@ -312,6 +315,11 @@ export const useVisionSystem = () => {
           objectDetectorRef.current = null;
         }
 
+        const dsCanvas = document.createElement('canvas');
+        dsCanvas.width = 320;
+        dsCanvas.height = 320;
+        downsampleCanvasRef.current = dsCanvas;
+
         if (cancelled) return;
 
         setFaceModeState((current) => ({
@@ -342,6 +350,7 @@ export const useVisionSystem = () => {
       landmarkerRef.current = null;
       objectDetectorRef.current?.close();
       objectDetectorRef.current = null;
+      downsampleCanvasRef.current = null;
     };
   }, [systemState.stopped]);
 
@@ -356,7 +365,8 @@ export const useVisionSystem = () => {
 
     if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime !== lastVideoTimeRef.current) {
       lastVideoTimeRef.current = video.currentTime;
-      const result = landmarker.detectForVideo(video, performance.now());
+      const now = performance.now();
+      const result = landmarker.detectForVideo(video, now);
       const landmarks = result.faceLandmarks[0] ?? [];
       const points = landmarks.map<FaceLandmark>((point, index) => ({
         id: index,
@@ -369,26 +379,38 @@ export const useVisionSystem = () => {
       const faceDetected = points.length > 0;
       let objectDetections: Detection[] = [];
 
-      if (objectDetector && performance.now() - lastObjectScanRef.current >= OBJECT_SCAN_INTERVAL_MS) {
-        lastObjectScanRef.current = performance.now();
-        objectDetections = objectDetector.detectForVideo(video, performance.now()).detections;
+      if (objectDetector && now - lastObjectScanRef.current >= OBJECT_SCAN_INTERVAL_MS) {
+        lastObjectScanRef.current = now;
+        let detectionInput: HTMLVideoElement | HTMLCanvasElement = video;
+        const dsCanvas = downsampleCanvasRef.current;
+        if (dsCanvas) {
+          const ctx = dsCanvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(video, 0, 0, 320, 320);
+            detectionInput = dsCanvas;
+          }
+        }
+        objectDetections = objectDetector.detectForVideo(detectionInput, now).detections;
         lastObjectDetectionsRef.current = objectDetections;
       } else {
         objectDetections = lastObjectDetectionsRef.current;
       }
 
-      setFaceModeState((current) => ({
-        ...current,
-        faceDetected,
-        landmarksActive: faceDetected,
-        faceMeshPoints: points,
-        trackingStatus: faceDetected ? 'locked' : 'searching',
-        modelReady: true,
-        blendshapesActive: blendshapeCategories.length > 0,
-      }));
-      setDetectionState(entitiesFromDetections(objectDetections, faceDetected));
-      setAffectMetrics(faceDetected ? metrics : idleMetrics);
-      setExpressionLabel(faceDetected ? deriveExpressionLabel(metrics) : 'Searching');
+      if (now - lastStateUpdateRef.current >= STATE_UPDATE_INTERVAL_MS) {
+        lastStateUpdateRef.current = now;
+        setFaceModeState((current) => ({
+          ...current,
+          faceDetected,
+          landmarksActive: faceDetected,
+          faceMeshPoints: points,
+          trackingStatus: faceDetected ? 'locked' : 'searching',
+          modelReady: true,
+          blendshapesActive: blendshapeCategories.length > 0,
+        }));
+        setDetectionState(entitiesFromDetections(objectDetections, faceDetected));
+        setAffectMetrics(faceDetected ? metrics : idleMetrics);
+        setExpressionLabel(faceDetected ? deriveExpressionLabel(metrics) : 'Searching');
+      }
     }
 
     frameRef.current = requestAnimationFrame(analyzeFrame);

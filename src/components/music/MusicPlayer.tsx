@@ -1,4 +1,4 @@
-import { AlertCircle, Pause, Play, SkipForward, Youtube } from 'lucide-react';
+import { AlertCircle, Disc3, Pause, Play, SkipForward, Youtube } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { hasPlayableYoutubeId, moodLabels, type EmotionMood, type Song } from '../../types/music';
 import { SONG_FADE_IN_MS, SONG_FADE_OUT_MS, SONG_START_SECONDS, wait } from './songTransition';
@@ -80,7 +80,12 @@ function isYouTubePlayerReady(player: unknown): player is YouTubePlayer {
   );
 }
 
-function fadeVolumeSafe(player: YouTubePlayer | null | undefined, from: number, to: number, duration: number): Promise<void> {
+function fadeVolumeSafe(
+  player: YouTubePlayer | null | undefined,
+  from: number,
+  to: number,
+  duration: number,
+): Promise<void> {
   return new Promise((resolve) => {
     if (!isYouTubePlayerReady(player)) {
       resolve();
@@ -94,8 +99,7 @@ function fadeVolumeSafe(player: YouTubePlayer | null | undefined, from: number, 
 
     try {
       player.setVolume(Math.max(0, Math.min(100, from)));
-    } catch (error) {
-      console.warn('[Fade] Could not set initial volume', error);
+    } catch {
       resolve();
       return;
     }
@@ -109,7 +113,6 @@ function fadeVolumeSafe(player: YouTubePlayer | null | undefined, from: number, 
         }
 
         currentStep += 1;
-
         const nextVolume = Math.round(from + volumeStep * currentStep);
         const safeVolume = Math.max(0, Math.min(100, nextVolume));
 
@@ -120,8 +123,7 @@ function fadeVolumeSafe(player: YouTubePlayer | null | undefined, from: number, 
           player.setVolume(Math.max(0, Math.min(100, to)));
           resolve();
         }
-      } catch (error) {
-        console.warn('[Fade] Fade interrupted safely', error);
+      } catch {
         window.clearInterval(interval);
         resolve();
       }
@@ -158,7 +160,7 @@ function fitYouTubeFrame(host: HTMLDivElement | null) {
   });
 }
 
-function loadYouTubeApi() {
+function loadYouTubeApi(): Promise<YouTubeNamespace> {
   if (window.YT?.Player) {
     return Promise.resolve(window.YT);
   }
@@ -172,20 +174,15 @@ function loadYouTubeApi() {
 
     window.onYouTubeIframeAPIReady = () => {
       previousReadyHandler?.();
-
       if (window.YT?.Player) {
         resolve(window.YT);
         return;
       }
-
       reject(new Error('YouTube IFrame API loaded without a player constructor.'));
     };
 
     const existingScript = document.querySelector<HTMLScriptElement>(`script[src="${YOUTUBE_API_SRC}"]`);
-
-    if (existingScript) {
-      return;
-    }
+    if (existingScript) return;
 
     const script = document.createElement('script');
     script.src = YOUTUBE_API_SRC;
@@ -207,247 +204,217 @@ export function MusicPlayer({
   onError,
   onAutoplayBlocked,
 }: MusicPlayerProps) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const playerRef = useRef<YouTubePlayer | null>(null);
+  const deckAHostRef = useRef<HTMLDivElement>(null);
+  const deckBHostRef = useRef<HTMLDivElement>(null);
+  const playerARef = useRef<YouTubePlayer | null>(null);
+  const playerBRef = useRef<YouTubePlayer | null>(null);
+
+  const [activeDeck, setActiveDeck] = useState<'A' | 'B'>('A');
+  const activeDeckRef = useRef<'A' | 'B'>('A');
+  const [deckAReady, setDeckAReady] = useState(false);
+  const [deckBReady, setDeckBReady] = useState(false);
+
   const lastVideoIdRef = useRef<string | null>(null);
   const isPlayingRef = useRef(isPlaying);
-  const transitionLoadRef = useRef(0);
-  const autoplayBlockedNoticeRef = useRef(false);
-  const [playerReady, setPlayerReady] = useState(false);
+  const crossfadeLockRef = useRef(false);
   const [notice, setNotice] = useState('Select a mood to cue music.');
+
   const videoId = hasPlayableYoutubeId(song) ? song.youtubeId.trim() : null;
+
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+    activeDeckRef.current = activeDeck;
+  }, [isPlaying, activeDeck]);
+
+  // Clean up both players on unmount
+  useEffect(() => {
+    return () => {
+      playerARef.current?.destroy();
+      playerBRef.current?.destroy();
+      playerARef.current = null;
+      playerBRef.current = null;
+    };
+  }, []);
+
+  // Helper to create a deck player
+  const createPlayerInstance = (
+    YT: YouTubeNamespace,
+    hostElement: HTMLDivElement,
+    initialVideoId: string,
+    deckLabel: 'A' | 'B',
+  ): Promise<YouTubePlayer> => {
+    return new Promise((resolve) => {
+      hostElement.innerHTML = '';
+      const mountNode = document.createElement('div');
+      mountNode.style.position = 'absolute';
+      mountNode.style.inset = '0';
+      mountNode.style.width = '100%';
+      mountNode.style.height = '100%';
+      hostElement.appendChild(mountNode);
+
+      const player = new YT.Player(mountNode, {
+        height: '100%',
+        videoId: initialVideoId,
+        width: '100%',
+        playerVars: {
+          autoplay: 0,
+          controls: 1,
+          enablejsapi: 1,
+          modestbranding: 1,
+          origin: window.location.origin,
+          playsinline: 1,
+          rel: 0,
+          start: SONG_START_SECONDS,
+        },
+        events: {
+          onReady: () => {
+            fitYouTubeFrame(hostElement);
+            if (deckLabel === 'A') setDeckAReady(true);
+            if (deckLabel === 'B') setDeckBReady(true);
+            resolve(player);
+          },
+          onStateChange: (event) => {
+            if (event.data === YT.PlayerState.ENDED) {
+              if (activeDeckRef.current === deckLabel) {
+                onSkip();
+              }
+            } else if (event.data === YT.PlayerState.PLAYING) {
+              if (activeDeckRef.current === deckLabel) {
+                setNotice('');
+              }
+            }
+          },
+          onError: () => {
+            if (activeDeckRef.current === deckLabel) {
+              setNotice('YouTube stream failed to load. Cueing next track...');
+              onError?.();
+            }
+          },
+          onAutoplayBlocked: () => {
+            setNotice('Click Play to start music.');
+            onAutoplayBlocked?.();
+          },
+        },
+      });
+    });
+  };
+
+  // Initialize Deck A on first playable video
+  useEffect(() => {
+    if (!videoId || !deckAHostRef.current || playerARef.current) return;
+
+    let cancelled = false;
+    setNotice('Initializing audio deck...');
+
+    void loadYouTubeApi().then((YT) => {
+      if (cancelled || !deckAHostRef.current) return;
+      void createPlayerInstance(YT, deckAHostRef.current, videoId, 'A').then((player) => {
+        if (cancelled) return;
+        playerARef.current = player;
+        lastVideoIdRef.current = videoId;
+        player.setVolume(100);
+
+        if (isPlayingRef.current) {
+          player.playVideo();
+          setNotice('');
+        } else {
+          setNotice('Player ready.');
+        }
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [videoId]);
+
+  // Dual-Deck Crossfade Execution when song changes
+  useEffect(() => {
+    if (!videoId || !lastVideoIdRef.current || lastVideoIdRef.current === videoId || crossfadeLockRef.current) {
+      return;
+    }
+
+    const currentActiveDeck = activeDeckRef.current;
+    const incomingDeck: 'A' | 'B' = currentActiveDeck === 'A' ? 'B' : 'A';
+    const outgoingPlayer = currentActiveDeck === 'A' ? playerARef.current : playerBRef.current;
+    const incomingHost = incomingDeck === 'A' ? deckAHostRef.current : deckBHostRef.current;
+
+    if (!incomingHost) return;
+
+    crossfadeLockRef.current = true;
+    lastVideoIdRef.current = videoId;
+    setNotice(`Crossfading to ${song?.title ?? 'next track'}...`);
+
+    const performCrossfade = async () => {
+      const YT = await loadYouTubeApi();
+      let incomingPlayer = incomingDeck === 'A' ? playerARef.current : playerBRef.current;
+
+      // If incoming deck player doesn't exist yet, create it
+      if (!incomingPlayer) {
+        incomingPlayer = await createPlayerInstance(YT, incomingHost, videoId, incomingDeck);
+        if (incomingDeck === 'A') playerARef.current = incomingPlayer;
+        else playerBRef.current = incomingPlayer;
+      } else {
+        incomingPlayer.loadVideoById({ videoId, startSeconds: SONG_START_SECONDS });
+      }
+
+      // Mute incoming player while buffering
+      incomingPlayer.setVolume(0);
+      if (isPlayingRef.current) {
+        incomingPlayer.playVideo();
+      }
+
+      // Give incoming deck 400ms to start streaming
+      await wait(400);
+
+      // Simultaneous dual-deck volume crossfade: Deck A down, Deck B up
+      if (isPlayingRef.current) {
+        await Promise.all([
+          fadeVolumeSafe(outgoingPlayer, getSafeVolume(outgoingPlayer), 0, SONG_FADE_OUT_MS),
+          fadeVolumeSafe(incomingPlayer, 0, 100, SONG_FADE_IN_MS),
+        ]);
+      } else {
+        outgoingPlayer?.pauseVideo();
+        incomingPlayer.pauseVideo();
+        incomingPlayer.setVolume(100);
+      }
+
+      // Pause the old deck and switch visual layer to incoming deck
+      outgoingPlayer?.pauseVideo();
+      setActiveDeck(incomingDeck);
+      activeDeckRef.current = incomingDeck;
+      crossfadeLockRef.current = false;
+      setNotice('');
+    };
+
+    void performCrossfade().catch(() => {
+      crossfadeLockRef.current = false;
+      setNotice('Player ready.');
+    });
+  }, [videoId, song?.title]);
+
+  // Synchronize Play/Pause with active deck
+  useEffect(() => {
+    const activePlayer = activeDeckRef.current === 'A' ? playerARef.current : playerBRef.current;
+    if (!activePlayer || !isYouTubePlayerReady(activePlayer) || crossfadeLockRef.current) return;
+
+    try {
+      if (isPlaying) {
+        activePlayer.playVideo();
+        setNotice('');
+      } else {
+        activePlayer.pauseVideo();
+        setNotice('Playback paused.');
+      }
+    } catch {
+      // safe fallback
+    }
+  }, [isPlaying]);
 
   const playerLabel = useMemo(() => {
     if (!song) return 'No song selected';
     return `${song.title} by ${song.artist}`;
   }, [song]);
-
-  useEffect(() => {
-    isPlayingRef.current = isPlaying;
-  }, [isPlaying]);
-
-  useEffect(
-    () => () => {
-      playerRef.current?.destroy();
-      playerRef.current = null;
-    },
-    [],
-  );
-
-  useEffect(() => {
-    if (videoId) return;
-
-    playerRef.current?.destroy();
-    playerRef.current = null;
-    lastVideoIdRef.current = null;
-    setPlayerReady(false);
-    setNotice(song ? 'Add a YouTube video ID to enable playback.' : 'Select a mood to cue music.');
-
-    if (hostRef.current) {
-      hostRef.current.innerHTML = '';
-    }
-  }, [song, videoId]);
-
-  useEffect(() => {
-    if (!videoId || !hostRef.current) return;
-
-    let cancelled = false;
-    setNotice('Loading YouTube player...');
-
-    void loadYouTubeApi()
-      .then((YT) => {
-        if (cancelled || !hostRef.current) return;
-
-        if (playerRef.current) {
-          return;
-        }
-
-        hostRef.current.innerHTML = '';
-        const mountNode = document.createElement('div');
-        mountNode.style.position = 'absolute';
-        mountNode.style.inset = '0';
-        mountNode.style.width = '100%';
-        mountNode.style.height = '100%';
-        hostRef.current.appendChild(mountNode);
-
-        const player = new YT.Player(mountNode, {
-          height: '100%',
-          videoId,
-          width: '100%',
-          playerVars: {
-            autoplay: 0,
-            controls: 1,
-            enablejsapi: 1,
-            modestbranding: 1,
-            origin: window.location.origin,
-            playsinline: 1,
-            rel: 0,
-            start: SONG_START_SECONDS,
-          },
-          events: {
-            onReady: () => {
-              if (cancelled) return;
-
-              fitYouTubeFrame(hostRef.current);
-              lastVideoIdRef.current = videoId;
-              setPlayerReady(true);
-
-              if (isTransitioning) {
-                player.setVolume(0);
-                setNotice(isPlayingRef.current ? `Loading ${song?.title ?? 'the next song'}...` : 'Song cued.');
-
-                if (isPlayingRef.current) {
-                  player.playVideo();
-
-                  void wait(500)
-                    .then(() => fadeVolumeSafe(player, 0, 100, SONG_FADE_IN_MS))
-                    .then(() => {
-                      if (isPlayingRef.current) {
-                        setNotice('');
-                      }
-                    })
-                    .catch(() => setNotice('Player is not ready yet.'));
-                }
-
-                return;
-              }
-
-              setNotice(isPlayingRef.current ? 'Starting playback...' : 'Player ready.');
-              player.setVolume(100);
-
-              if (isPlayingRef.current) {
-                player.playVideo();
-              }
-            },
-            onStateChange: (event) => {
-              if (event.data === YT.PlayerState.ENDED) {
-                onSkip();
-                return;
-              }
-
-              if (event.data === YT.PlayerState.PLAYING) {
-                autoplayBlockedNoticeRef.current = false;
-                setNotice('');
-              }
-
-              if (event.data === YT.PlayerState.PAUSED) {
-                setNotice(autoplayBlockedNoticeRef.current ? 'Click Play to start music.' : 'Playback paused.');
-              }
-            },
-            onError: () => {
-              setNotice('This YouTube video could not be loaded. Trying another song.');
-              onError?.();
-            },
-            onAutoplayBlocked: () => {
-              autoplayBlockedNoticeRef.current = true;
-              setNotice('Click Play to start music.');
-              onAutoplayBlocked?.();
-            },
-          },
-        });
-
-        playerRef.current = player;
-        window.requestAnimationFrame(() => fitYouTubeFrame(hostRef.current));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setNotice('YouTube player failed to load. Check the connection and try again.');
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [onAutoplayBlocked, onError, onSkip, videoId]);
-
-  useEffect(() => {
-    const player = playerRef.current;
-
-    if (!isTransitioning || !player || !playerReady || !isPlayingRef.current) {
-      return;
-    }
-
-    void fadeVolumeSafe(player, getSafeVolume(player), 0, SONG_FADE_OUT_MS).catch(() => {
-      setNotice('Player is not ready yet.');
-    });
-  }, [isTransitioning, playerReady]);
-
-  useEffect(() => {
-    const player = playerRef.current;
-
-    if (!player || !playerReady || !videoId || lastVideoIdRef.current === videoId) {
-      return;
-    }
-
-    const transitionRun = transitionLoadRef.current + 1;
-    transitionLoadRef.current = transitionRun;
-    lastVideoIdRef.current = videoId;
-
-    const loadSong = async () => {
-      try {
-        if (isTransitioning) {
-          setNotice(isPlayingRef.current ? `Loading ${song?.title ?? 'the next song'}...` : 'Song cued.');
-          player.setVolume(0);
-
-          if (isPlayingRef.current) {
-            player.loadVideoById({ videoId, startSeconds: SONG_START_SECONDS });
-            await wait(500);
-
-            if (transitionLoadRef.current !== transitionRun) return;
-
-            player.setVolume(0);
-
-            if (isPlayingRef.current) {
-              player.playVideo();
-              await fadeVolumeSafe(player, 0, 100, SONG_FADE_IN_MS);
-            }
-          } else {
-            player.cueVideoById({ videoId, startSeconds: SONG_START_SECONDS });
-            player.setVolume(100);
-          }
-
-          if (transitionLoadRef.current !== transitionRun) return;
-
-          setNotice(isPlayingRef.current ? '' : 'Song cued.');
-          return;
-        }
-
-        setNotice(isPlayingRef.current ? 'Loading the next song...' : 'Song cued.');
-        player.setVolume(100);
-
-        if (isPlayingRef.current) {
-          player.loadVideoById({ videoId, startSeconds: SONG_START_SECONDS });
-        } else {
-          player.cueVideoById({ videoId, startSeconds: SONG_START_SECONDS });
-        }
-      } catch {
-        setNotice('Player is not ready yet.');
-      }
-    };
-
-    void loadSong();
-  }, [isTransitioning, playerReady, song?.title, videoId]);
-
-  useEffect(() => {
-    const player = playerRef.current;
-
-    if (!player || !playerReady || !videoId || isTransitioning) {
-      return;
-    }
-
-    try {
-      if (isPlaying) {
-        autoplayBlockedNoticeRef.current = false;
-        setNotice('Starting playback...');
-        player.playVideo();
-      } else {
-        player.pauseVideo();
-        setNotice(autoplayBlockedNoticeRef.current ? 'Click Play to start music.' : 'Playback paused.');
-      }
-    } catch {
-      setNotice('Player is not ready yet.');
-    }
-  }, [isPlaying, isTransitioning, playerReady, videoId]);
 
   return (
     <div className="space-y-3">
@@ -457,13 +424,36 @@ export function MusicPlayer({
         }`}
         aria-busy={isTransitioning}
       >
-        <div ref={hostRef} className={`absolute inset-0 h-full w-full ${videoId ? '' : 'hidden'}`} title={playerLabel} />
+        {/* Deck A Host */}
+        <div
+          ref={deckAHostRef}
+          className={`absolute inset-0 h-full w-full transition-opacity duration-700 ${
+            activeDeck === 'A' ? 'z-10 opacity-100 pointer-events-auto' : 'z-0 opacity-0 pointer-events-none'
+          }`}
+          title={`${playerLabel} (Deck A)`}
+        />
 
+        {/* Deck B Host */}
+        <div
+          ref={deckBHostRef}
+          className={`absolute inset-0 h-full w-full transition-opacity duration-700 ${
+            activeDeck === 'B' ? 'z-10 opacity-100 pointer-events-auto' : 'z-0 opacity-0 pointer-events-none'
+          }`}
+          title={`${playerLabel} (Deck B)`}
+        />
+
+        {/* Deck Indicator Pill */}
+        <div className="pointer-events-none absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-[10px] uppercase tracking-widest text-zinc-300 backdrop-blur-md">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
+          <span>Deck {activeDeck} {isTransitioning ? 'Crossfading' : 'Active'}</span>
+        </div>
+
+        {/* Notice & Loading Overlay */}
         {(!videoId || notice) && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/60 p-4 text-center backdrop-blur-[2px]">
+          <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-4 text-center backdrop-blur-[2px]">
             <div className="max-w-[18rem]">
               <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-white/10 bg-white/[0.06] text-zinc-200">
-                {videoId ? <Youtube size={20} /> : <AlertCircle size={20} />}
+                {videoId ? <Disc3 className="animate-spin text-zinc-300" size={22} /> : <AlertCircle size={20} />}
               </div>
               <p className="mt-3 text-sm font-medium text-zinc-100">{notice}</p>
               <p className="mt-1 text-xs text-zinc-500">{moodLabels[mood]} queue</p>

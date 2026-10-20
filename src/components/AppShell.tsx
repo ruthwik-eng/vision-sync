@@ -1,5 +1,7 @@
+import { useState, useCallback } from 'react';
 import { buildMoodStyle } from '../data/moodThemeMap';
 import { useVisionSystem } from '../hooks/useVisionSystem';
+import { useEmotionMusicController } from '../hooks/useEmotionMusicController';
 import { normalizeEmotionLabel } from '../types/music';
 import type { AffectMetric } from '../types/vision';
 import { BiometricScanCard } from './BiometricScanCard';
@@ -7,10 +9,11 @@ import { EntitiesCard } from './EntitiesCard';
 import { LiveFeedPanel } from './LiveFeedPanel';
 import { CurrentMoodCard } from './mood/CurrentMoodCard';
 import { MoodScoreBars } from './mood/MoodScoreBars';
-import { useEmotionMusicController, EmotionMusicController } from './music/EmotionMusicController';
+import { EmotionMusicController } from './music/EmotionMusicController';
 import { PrivacyNote } from './PrivacyNote';
 import { StatusBadge } from './StatusBadge';
 import { TopBar } from './TopBar';
+import { LaunchOverlay } from './LaunchOverlay';
 
 const getDetectedEmotionConfidence = (label: string, metrics: AffectMetric[], faceDetected: boolean) => {
   if (!faceDetected) return 0;
@@ -28,7 +31,9 @@ const getDetectedEmotionConfidence = (label: string, metrics: AffectMetric[], fa
 };
 
 export function AppShell() {
+  const [sessionActive, setSessionActive] = useState(false);
   const vision = useVisionSystem();
+
   const emotionConfidence = getDetectedEmotionConfidence(
     vision.expressionLabel,
     vision.affectMetrics,
@@ -41,7 +46,17 @@ export function AppShell() {
     detectedEmotion: vision.expressionLabel,
     confidence: emotionConfidence,
     faceDetected: vision.faceModeState.faceDetected,
+    affectMetrics: vision.affectMetrics,
+    sessionActive,
   });
+
+  const handleLaunchSession = useCallback(() => {
+    setSessionActive(true);
+    vision.syncSystem();
+    if (!musicState.isPlaying) {
+      musicState.togglePlayPause();
+    }
+  }, [vision, musicState]);
 
   const moodStyle = buildMoodStyle(musicState.currentMood);
 
@@ -51,6 +66,9 @@ export function AppShell() {
       style={moodStyle}
     >
       <div className="app-atmosphere" />
+
+      {/* Initial gesture shield for seamless browser autoplay */}
+      {!sessionActive && <LaunchOverlay onLaunch={handleLaunchSession} />}
 
       <div className="relative z-10 flex min-h-screen flex-col">
         <TopBar

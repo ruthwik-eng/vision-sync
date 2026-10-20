@@ -1,3 +1,4 @@
+import { useRef, useEffect, useCallback } from 'react';
 import type { FaceLandmark } from '../types/vision';
 import { PanelFrame } from './PanelFrame';
 
@@ -83,25 +84,77 @@ const normalizeLivePoints = (points: FaceLandmark[]): DottedPoint[] => {
   });
 };
 
+/** Viewbox dimensions matching the original SVG viewBox="0 0 100 120" */
+const VIEW_W = 100;
+const VIEW_H = 120;
+
 export function BiometricScanCard({ active, points }: { active: boolean; points: FaceLandmark[] }) {
-  const cloud = normalizeLivePoints(points);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const draw = useCallback(
+    (cloud: DottedPoint[]) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      const dpr = window.devicePixelRatio || 1;
+      const cssW = canvas.clientWidth;
+      const cssH = canvas.clientHeight;
+
+      // Size the backing store to match physical pixels
+      canvas.width = cssW * dpr;
+      canvas.height = cssH * dpr;
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.scale(dpr, dpr);
+
+      // Map from viewBox coordinates to CSS-pixel coordinates
+      const scaleX = cssW / VIEW_W;
+      const scaleY = cssH / VIEW_H;
+
+      // Clear
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      // Inner border (matches the old SVG <rect>)
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 0.45 * Math.min(scaleX, scaleY);
+      ctx.strokeRect(
+        0.5 * scaleX,
+        0.5 * scaleY,
+        99 * scaleX,
+        119 * scaleY,
+      );
+
+      // Draw each point as a filled circle
+      const TWO_PI = Math.PI * 2;
+      for (let i = 0; i < cloud.length; i++) {
+        const p = cloud[i];
+        ctx.fillStyle = `rgba(245,245,245,${p.opacity})`;
+        ctx.beginPath();
+        ctx.arc(p.x * scaleX, p.y * scaleY, p.radius * Math.min(scaleX, scaleY), 0, TWO_PI);
+        ctx.fill();
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const cloud = normalizeLivePoints(points);
+    draw(cloud);
+  }, [points, draw]);
 
   return (
     <PanelFrame title="Face Signal">
       <div className="mood-scan-border relative mx-auto aspect-[4/3] w-full overflow-hidden rounded-[22px] border border-white/10 bg-zinc-400/[0.035]">
+        {/* Radial gradient overlay */}
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,rgba(255,255,255,0.12),transparent_42%)]" />
-        <svg className="relative h-full w-full opacity-95" viewBox="0 0 100 120" aria-hidden="true">
-          <rect x="0.5" y="0.5" width="99" height="119" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="0.45" />
-          {cloud.map((point) => (
-            <circle
-              key={point.id}
-              cx={point.x}
-              cy={point.y}
-              r={point.radius}
-              fill={`rgba(245,245,245,${point.opacity})`}
-            />
-          ))}
-        </svg>
+        <canvas
+          ref={canvasRef}
+          className="relative h-full w-full"
+          style={{ width: '100%', height: '100%', opacity: 0.95 }}
+          aria-hidden="true"
+        />
       </div>
 
       <div className="mt-3 flex items-center justify-between text-xs text-zinc-500">
